@@ -121,7 +121,32 @@ class Y86Simulator:
         self.ifun = byte0 & 0x0F
         
         # TODO: 请在此处实现取指阶段的完整逻辑
-        pass
+        if self.icode > 0xB:
+            self.STAT = INS
+            return
+        if self.icode == 0x0:
+            self.STAT = HLT
+            return
+
+        need_reg  = self.icode in (0x2, 0x3, 0x4, 0x5, 0x6, 0xA, 0xB)
+        need_valC = self.icode in (0x3, 0x4, 0x5, 0x7, 0x8)
+
+        offset = 1
+        if need_reg:
+            byte1 = self.read_mem(self.PC + offset, 1)
+            if self.STAT != AOK:
+                return
+            self.rA = byte1 >> 4
+            self.rB = byte1 & 0x0F
+            offset += 1
+
+        if need_valC:
+            self.valC = self.read_mem(self.PC + offset, 8)
+            if self.STAT != AOK:
+                return
+            offset += 8
+
+        self.valP = self.PC + offset
 
     def decode(self):
         """
@@ -136,7 +161,20 @@ class Y86Simulator:
         srcB = RNONE
         
         # TODO: 请在此处实现译码阶段的完整逻辑，正确设置 srcA 和 srcB，并读取赋值给 valA 和 valB
-        pass
+        RSP = 4
+        srcA = RNONE
+        srcB = RNONE
+
+        if self.icode in (0x2, 0x4, 0x6, 0xA):
+            srcA = self.rA
+        elif self.icode in (0x8, 0x9, 0xB):
+            srcA = RSP
+
+        if self.icode in (0x4, 0x5, 0x6):
+            srcB = self.rB
+
+        self.valA = 0 if srcA == RNONE else self.REG[srcA]
+        self.valB = 0 if srcB == RNONE else self.REG[srcB]
 
     def execute(self):
         """
@@ -162,7 +200,46 @@ class Y86Simulator:
         aluB = 0
         
         # TODO: 请在此处实现执行阶段的完整逻辑，包含 ALU 运算、条件码更新和分支跳转判定
-        pass
+        if self.icode == 0x6:
+            aluA, aluB = self.valA, self.valB
+        elif self.icode == 0x2:
+            aluA, aluB = self.valA, 0
+        elif self.icode == 0x3:
+            aluA, aluB = self.valC, 0
+        elif self.icode in (0x4, 0x5):
+            aluA, aluB = self.valC, self.valB
+        elif self.icode in (0xA, 0xB, 0x8, 0x9):
+            aluA, aluB = 0, self.REG[4]
+        else:
+            aluA, aluB = 0, 0
+
+        if self.icode == 0x6:
+            a = self.sign_extend(aluA)
+            b = self.sign_extend(aluB)
+            if self.ifun == 0x0:
+                s = b + a
+                self.CC["OF"] = (b >= 0 and a >= 0 and s < 0) or (b < 0 and a < 0 and s >= 0)
+            elif self.ifun == 0x1:
+                s = b - a
+                self.CC["OF"] = (b >= 0 and a < 0 and s < 0) or (b < 0 and a >= 0 and s >= 0)
+            elif self.ifun == 0x2:
+                s = b & a
+                self.CC["OF"] = False
+            else:
+                s = b ^ a
+                self.CC["OF"] = False
+            self.valE = self.uint64(s)
+            self.CC["ZF"] = (self.valE == 0)
+            self.CC["SF"] = (s < 0)
+        elif self.icode in (0xA, 0x8):
+            self.valE = self.uint64(aluB - 8)
+        elif self.icode in (0xB, 0x9):
+            self.valE = self.uint64(aluB + 8)
+        else:
+            self.valE = self.uint64(aluA + aluB)
+
+        if self.icode in (0x7, 0x2):
+            self.Cnd = self.check_cond(self.ifun)
 
     def memory_stage(self):
         """
@@ -178,7 +255,20 @@ class Y86Simulator:
         self.valM = 0
         
         # TODO: 请在此处实现访存阶段的完整读写逻辑
-        pass
+        if self.icode in (0xB, 0x9):
+            addr = self.valA
+        else:
+            addr = self.valE
+
+        if self.icode == 0x4:
+            self.write_mem(addr, 8, self.valA)
+        elif self.icode == 0xA:
+            self.write_mem(addr, 8, self.valA)
+        elif self.icode == 0x8:
+            self.write_mem(addr, 8, self.valP)
+
+        if self.icode in (0x5, 0xB, 0x9):
+            self.valM = self.read_mem(addr, 8)
 
     def write_back(self):
         """
@@ -195,7 +285,25 @@ class Y86Simulator:
         dstM = RNONE
         
         # TODO: 请在此处实现寄存器写回的完整逻辑
-        pass
+        RSP = 4
+        dstE = RNONE
+        dstM = RNONE
+
+        if self.icode in (0x3, 0x6):
+            dstE = self.rB
+        elif self.icode == 0x2:
+            if self.ifun == 0 or self.Cnd:
+                dstE = self.rB
+        elif self.icode in (0x8, 0x9, 0xA, 0xB):
+            dstE = RSP
+
+        if self.icode in (0x5, 0xB):
+            dstM = self.rA
+
+        if dstE != RNONE:
+            self.REG[dstE] = self.valE
+        if dstM != RNONE:
+            self.REG[dstM] = self.valM
 
     def update_pc(self):
         """
@@ -208,7 +316,14 @@ class Y86Simulator:
         - 其它默认情况：PC 顺序更新为下一条指令的地址 (valP)。
         """
         # TODO: 请在此处实现 PC 更新逻辑
-        pass
+        if self.icode == 0x8:
+            self.PC = self.valC
+        elif self.icode == 0x7:
+            self.PC = self.valC if self.Cnd else self.valP
+        elif self.icode == 0x9:
+            self.PC = self.valM
+        else:
+            self.PC = self.valP
 
     # ---------------- JSON 序列化输出 ----------------
     def dump_state(self):
