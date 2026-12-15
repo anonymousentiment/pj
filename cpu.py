@@ -162,8 +162,6 @@ class Y86Simulator:
         
         # TODO: 请在此处实现译码阶段的完整逻辑，正确设置 srcA 和 srcB，并读取赋值给 valA 和 valB
         RSP = 4
-        srcA = RNONE
-        srcB = RNONE
 
         if self.icode in (0x2, 0x4, 0x6, 0xA):
             srcA = self.rA
@@ -286,8 +284,6 @@ class Y86Simulator:
         
         # TODO: 请在此处实现寄存器写回的完整逻辑
         RSP = 4
-        dstE = RNONE
-        dstM = RNONE
 
         if self.icode in (0x3, 0x6):
             dstE = self.rB
